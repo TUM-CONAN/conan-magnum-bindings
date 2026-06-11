@@ -1,7 +1,4 @@
-cmake_minimum_required(VERSION 2.8.12)
-project(cmake_wrapper)
+cmake_minimum_required(VERSION 3.5)
+project(cmake_wrapper LANGUAGES CXX)
 
-include(conanbuildinfo.cmake)
-conan_basic_setup(TARGETS)
-
-add_subdirectory("source_subfolder")
+add_subdirectory("source")

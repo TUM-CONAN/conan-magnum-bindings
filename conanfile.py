@@ -1,146 +1,163 @@
-#!/usr/bin/env python
-# -*- coding: utf-8 -*-
-
 from conan import ConanFile
-from conan.tools.cmake import CMake, CMakeToolchain, cmake_layout, CMakeDeps
+from conan.errors import ConanException, ConanInvalidConfiguration
+from conan.tools.build import check_min_cppstd
+from conan.tools.cmake import CMake, CMakeDeps, CMakeToolchain, cmake_layout
+from conan.tools.env import VirtualRunEnv
+from conan.tools.files import copy, rmdir, unzip, update_conandata
+from conan.tools.microsoft import check_min_vs, is_msvc
 from conan.tools.scm import Git
-from conan.tools.files import load, update_conandata, copy, collect_libs, get, replace_in_file, patch, chdir, unzip
-from conan.tools.microsoft.visual import check_min_vs
-from conan.tools.system.package_manager import Apt
-import os
+
 import glob
+import os
 
-def sort_libs(correct_order, libs, lib_suffix='', reverse_result=False):
-    # Add suffix for correct string matching
-    correct_order[:] = [s.__add__(lib_suffix) for s in correct_order]
 
-    result = []
-    for expectedLib in correct_order:
-        for lib in libs:
-            if expectedLib == lib:
-                result.append(lib)
+required_conan_version = ">=2.28"
 
-    if reverse_result:
-        # Linking happens in reversed order
-        result.reverse()
 
-    return result
-
-class LibnameConan(ConanFile):
+class MagnumBindingsConan(ConanFile):
     name = "magnum-bindings"
-    version = "2020.06"
-    description = "magnum-bindings — Lightweight and modular C++11/C++14 \
-                    graphics middleware for games and data visualization"
-    # topics can get used for searches, GitHub topics, Bintray tags etc. Add here keywords about the library
-    topics = ("conan", "corrade", "graphics", "rendering", "3d", "2d", "opengl")
+    version = "2026.dev"
+    description = "Python bindings and C++ binding helpers for the Magnum graphics middleware"
+    topics = ("conan", "corrade", "magnum", "graphics", "rendering", "python", "pybind11")
     url = "https://github.com/TUM-CONAN/conan-magnum-bindings"
     homepage = "https://magnum.graphics"
-    author = "ulrich eck (forked on github)"
     license = "MIT"
-    exports = ["LICENSE.md"]
-    exports_sources = ["CMakeLists.txt", "patches/*"]
+    package_type = "library"
 
-    # Options may need to change depending on the packaged library.
     settings = "os", "arch", "compiler", "build_type"
     options = {
-        "shared": [True, False], 
+        "shared": [True, False],
         "fPIC": [True, False],
         "with_python": [True, False],
+        "build_tests": [True, False],
+        "build_python_bindings_rtld_global": [True, False],
+        "python_bindings_static_plugins": [None, "ANY"],
+        "python_bindings_dll_path": [None, "ANY"],
     }
     default_options = {
-        "shared": False, 
+        "shared": False,
         "fPIC": True,
         "with_python": True,
-        "magnum/*:with_sdl2application": True,
+        "build_tests": False,
+        "build_python_bindings_rtld_global": True,
+        "python_bindings_static_plugins": None,
+        "python_bindings_dll_path": None,
+        "corrade/*:build_deprecated": True,
+        "corrade/*:with_pluginmanager": True,
+        "corrade/*:with_utility": True,
+        "corrade/*:with_rc": True,
+        "magnum/*:build_deprecated": False,
         "magnum/*:build_plugins_static": False,
+        "magnum/*:with_gl": True,
+        "magnum/*:with_glfwapplication": True,
+        "magnum/*:with_materialtools": True,
+        "magnum/*:with_meshtools": True,
+        "magnum/*:with_primitives": True,
+        "magnum/*:with_scenegraph": True,
+        "magnum/*:with_scenetools": True,
+        "magnum/*:with_shaders": True,
+        "magnum/*:with_shadertools": True,
+        "magnum/*:with_text": True,
+        "magnum/*:with_texturetools": True,
+        "magnum/*:with_trade": True,
         "cpython/*:env_vars": True,
     }
 
-    def config_options(self):
-        if self.settings.os == 'Windows':
-            del self.options.fPIC
-
-    def configure(self):
-
-        # To fix issue with resource management, see here:
-        # https://github.com/mosra/magnum/issues/304#issuecomment-451768389
-        if self.options.shared:
-            self.options['magnum']['shared'] = True
-
-        # if self.options.with_assimpimporter:
-        #     self.options['magnum'].add_option('with_anyimageimporter', True)
-        if self.options.with_python:
-            self.options['magnum']['with_windowlesseglapplication'] = True
-
-    def requirements(self):
-        self.requires("magnum/2020.06@camposs/stable")
-
-        if self.options.with_python:
-            self.requires("cpython/3.10.0")
-            self.requires("pybind11/2.10.1")
+    _source_commit = "cc0b028e4ad45fc55ce6a882b44d07336ac4cf72"
 
     def export(self):
         update_conandata(self, {"sources": {
-            "commit": "v{}".format(self.version),
-            "url": "https://github.com/mosra/magnum-bindings.git"
-            }}
-            )
+            "commit": self._source_commit,
+            "url": "https://github.com/mosra/magnum-bindings.git",
+        }})
 
-    def source(self):
-        git = Git(self)
-        sources = self.conan_data["sources"]
-        git.clone(url=sources["url"], target=self.source_folder)
-        git.checkout(commit=sources["commit"])
-        replace_in_file(self, os.path.join(self.source_folder, "CMakeLists.txt"),
-            "find_package(Magnum REQUIRED)",
-            "cmake_policy(SET CMP0074 NEW)\nfind_package(Magnum REQUIRED)")
+    def config_options(self):
+        if self.settings.os == "Windows":
+            del self.options.fPIC
 
-        # if self.settings.os == "Macos":
-        #     tools.replace_in_file(os.path.join(self._source_subfolder, "src", "python", "magnum", "CMakeLists.txt"),
-        #         "list(APPEND magnum_LIBS Magnum::GlfwApplication)",
-        #         """list(APPEND magnum_LIBS Magnum::GlfwApplication "-framework Cocoa -framework OpenGL")""")
-
-    def generate(self):
-        tc = CMakeToolchain(self)
-
-        def add_cmake_option(option, value):
-            var_name = "{}".format(option).upper()
-            value_str = "{}".format(value)
-            var_value = "ON" if value_str == 'True' else "OFF" if value_str == 'False' else value_str
-            tc.variables[var_name] = var_value
-
-        for option, value in self.options.items():
-            add_cmake_option(option, value)
-
-        # Corrade uses suffix on the resulting 'lib'-folder when running cmake.install()
-        # Set it explicitly to empty, else Corrade might set it implicitly (eg. to "64")
-        add_cmake_option("LIB_SUFFIX", "")
-
-        add_cmake_option("BUILD_STATIC", not self.options.shared)
-        add_cmake_option("BUILD_STATIC_PIC", not self.options.shared and self.options.get_safe("fPIC"))
-        corrade_root = self.dependencies["corrade"].package_folder
-        tc.variables["Corrade_ROOT"] = corrade_root
-        magnum_root = self.dependencies["magnum"].package_folder
-        tc.variables["Magnum_ROOT"] = magnum_root
+    def configure(self):
+        if self.options.shared:
+            self.options.rm_safe("fPIC")
+            self.options["corrade"].shared = True
+            self.options["magnum"].shared = True
 
         if self.options.with_python:
-            python_version = self.dependencies["cpython"].ref.version
-            python = self.dependencies["cpython"].env_vars.PYTHON
-            self.output.info("python executable: %s (%s)" % (python, python_version))
-            tc.preprocessor_definitions['PYTHON_EXECUTABLE'] = python
-            tc.preprocessor_definitions['PYTHON_VERSION_STRING'] = python_version
+            self.options["magnum"].with_glfwapplication = True
+            self.options["magnum"].with_sdl2application = True
             if self.settings.os == "Macos":
-                tc.preprocessor_definitions['CMAKE_FIND_FRAMEWORK'] = "LAST"
+                self.options["magnum"].with_windowlesscglapplication = True
+            elif self.settings.os == "Windows":
+                self.options["magnum"].with_windowlesswglapplication = True
+            elif self.settings.os == "Linux":
+                self.options["magnum"].target_egl = True
+                self.options["magnum"].with_windowlesseglapplication = True
+                self.options["magnum"].with_windowlessglxapplication = True
 
+    def requirements(self):
+        self.requires("magnum/2026.dev@camposs/stable")
+        self.requires("corrade/2026.dev@camposs/stable", transitive_headers=True, transitive_libs=True)
+
+        if self.options.with_python:
+            self.requires("cpython/3.10.14@camposs/stable")
+            self.requires("glfw/3.4", transitive_headers=True, transitive_libs=True)
+            self.requires("sdl/2.32.10", transitive_headers=True, transitive_libs=True)
+            self.requires("pybind11/3.0.1")
+
+    def validate(self):
+        if self.settings.compiler.get_safe("cppstd"):
+            check_min_cppstd(self, "11")
+        if is_msvc(self):
+            check_min_vs(self, 191)
+        if not self.options.with_python:
+            if self.options.python_bindings_static_plugins:
+                raise ConanInvalidConfiguration("python_bindings_static_plugins requires with_python=True")
+            if self.options.python_bindings_dll_path:
+                raise ConanInvalidConfiguration("python_bindings_dll_path requires with_python=True")
+        if self.options.python_bindings_dll_path and self.settings.os != "Windows":
+            raise ConanInvalidConfiguration("python_bindings_dll_path is only used on Windows")
+
+    def source(self):
+        sources = self.conan_data["sources"]
+        git = Git(self)
+        git.clone(url=sources["url"], target=".")
+        git.checkout(commit=sources["commit"])
+
+    def layout(self):
+        cmake_layout(self, src_folder="source")
+
+    def generate(self):
+        runenv = VirtualRunEnv(self)
+        runenv.generate()
+
+        tc = CMakeToolchain(self)
+        tc.variables["LIB_SUFFIX"] = ""
+        tc.variables["MAGNUM_BUILD_STATIC"] = not self.options.shared
+        tc.variables["MAGNUM_BUILD_STATIC_PIC"] = not self.options.shared and self.options.get_safe("fPIC", False)
+        tc.variables["MAGNUM_WITH_PYTHON"] = self.options.with_python
+        tc.variables["MAGNUM_BUILD_TESTS"] = self.options.build_tests
+        if self.options.with_python and not self.options.shared and self.settings.os != "Windows":
+            tc.variables["MAGNUM_BUILD_PYTHON_BINDINGS_RTLD_GLOBAL"] = self.options.build_python_bindings_rtld_global
+        if self.options.with_python:
+            python = self.dependencies["cpython"].conf_info.get("user.cpython:python")
+            python_root = self.dependencies["cpython"].package_folder.replace("\\", "/")
+            tc.variables["PYBIND11_FINDPYTHON"] = True
+            tc.variables["Python_EXECUTABLE"] = python.replace("\\", "/")
+            tc.variables["Python_ROOT_DIR"] = python_root
+            tc.variables["Python3_EXECUTABLE"] = python.replace("\\", "/")
+            tc.variables["Python3_ROOT_DIR"] = python_root
+        if self.options.python_bindings_static_plugins:
+            tc.variables["MAGNUM_PYTHON_BINDINGS_STATIC_PLUGINS"] = str(self.options.python_bindings_static_plugins)
+        if self.options.python_bindings_dll_path:
+            tc.variables["MAGNUM_PYTHON_BINDINGS_DLL_PATH"] = str(self.options.python_bindings_dll_path)
+
+        tc.variables["Corrade_ROOT"] = self.dependencies["corrade"].package_folder.replace("\\", "/")
+        tc.variables["Magnum_ROOT"] = self.dependencies["magnum"].package_folder.replace("\\", "/")
         tc.generate()
 
         deps = CMakeDeps(self)
-        deps.set_property("magnum", "cmake_find_mode", "none")
         deps.set_property("corrade", "cmake_find_mode", "none")
+        deps.set_property("magnum", "cmake_find_mode", "none")
         deps.generate()
-
-    def layout(self):
-        cmake_layout(self, src_folder="source_subfolder")
 
     def build(self):
         cmake = CMake(self)
@@ -148,49 +165,39 @@ class LibnameConan(ConanFile):
         cmake.build()
 
     def package(self):
-        copy(self, pattern="LICENSE", dst="licenses", src=self.source_folder)
+        copy(self, "LICENSE", src=self.source_folder, dst=os.path.join(self.package_folder, "licenses"))
         cmake = CMake(self)
         cmake.install()
+        rmdir(self, os.path.join(self.package_folder, "lib", "cmake"))
 
         if self.options.with_python:
-            python_version = self.dependencies["cpython"].ref.version
-            python = self.dependencies["cpython"].env_vars.PYTHON
-            with chdir(self, os.path.join(self.build_folder, self.source_folder, 'src', 'python')):
-                self.run("{0} setup.py install --prefix=\"{1}\"".format(python, self.package_folder))
-
-            # somehow needed to enable importing the module ...
-            pypath = glob.glob(os.path.join(self.package_folder, 'lib', 'python*'))[0]
-            output_path = os.path.join(pypath, 'site-packages')
-            with chdir(self, output_path):
-                egg_files = glob.glob("*.egg")
-                for egg in egg_files:
-                    unzip(self, egg)
-                    os.unlink(egg)
-
-    # def build(self):
-    #
-    #     # if self.options.with_python:
-    #     #     tools.replace_in_file(os.path.join(self._source_subfolder, 'src', 'python', 'setup.py.cmake'),
-    #     #         "zip_safe=True", "zip_safe=False")
-    #
-    #     source_dir = os.path.join(
-    #         self.source_folder, self._source_subfolder)
-    #     tools.patch(source_dir, "patches/patch_pybind2.6_commit1.diff")
-    #     tools.patch(source_dir, "patches/patch_pybind2.6_commit2.diff")
-    #
-    #     cmake = self._configure_cmake()
-    #     cmake.build()
-
-    # def package(self):
-    #     self.copy(pattern="LICENSE", dst="licenses", src=self._source_subfolder)
-    #
-    #     cmake = self._configure_cmake()
-    #     cmake.install()
+            python = self.dependencies["cpython"].conf_info.get("user.cpython:python")
+            setup_glob = os.path.join(self.build_folder, str(self.settings.build_type), "src", "python", "setup.py")
+            setup_files = glob.glob(setup_glob)
+            if not setup_files:
+                setup_files = glob.glob(os.path.join(self.build_folder, "src", "python", "setup.py"))
+            if not setup_files:
+                raise ConanException("Magnum Bindings did not generate src/python/setup.py")
+            self.run(
+                f'"{python}" "{setup_files[0]}" install --prefix="{self.package_folder}"',
+                env="conanrun",
+            )
+            for egg in glob.glob(os.path.join(self.package_folder, "lib", "python*", "site-packages", "*.egg")):
+                unzip(self, egg, destination=os.path.dirname(egg))
+                os.unlink(egg)
 
     def package_info(self):
+        self.cpp_info.set_property("cmake_find_mode", "none")
+        self.cpp_info.builddirs = [
+            os.path.join("share", "cmake", "MagnumBindings"),
+            os.path.join("share", "cmake", "MagnumBindings", "modules"),
+        ]
+        self.cpp_info.includedirs = ["include"]
+        self.cpp_info.libdirs = []
+        self.cpp_info.bindirs = []
+
         if self.options.with_python:
-            python_version = self.dependencies["cpython"].ref.version
-            python = self.dependencies["cpython"].env_vars.PYTHON
-            path = os.path.join(glob.glob(os.path.join(self.package_folder, 'lib', 'python*'))[0], 'site-packages')
-            self.output.info("Append to PYTHONPATH: {0}".format(path))
-            self.env_info.PYTHONPATH.append(path)
+            python_paths = glob.glob(os.path.join(self.package_folder, "lib", "python*", "site-packages"))
+            if python_paths:
+                self.runenv_info.prepend_path("PYTHONPATH", python_paths[0])
+                self.buildenv_info.prepend_path("PYTHONPATH", python_paths[0])

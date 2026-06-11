@@ -1,22 +1,20 @@
-from conans import ConanFile, tools
-import os
+from conan import ConanFile
+from conan.tools.env import VirtualRunEnv
 
-class MagnumTestConan(ConanFile):
-    requires = "magnum-bindings/2020.06@camposs/stable"
+
+class MagnumBindingsTestConan(ConanFile):
+    settings = "os", "arch", "compiler", "build_type"
+    test_type = "explicit"
+
+    def requirements(self):
+        self.requires(self.tested_reference_str)
+
+    def generate(self):
+        VirtualRunEnv(self).generate()
 
     def test(self):
-      # self.conanfile_directory
-
-      # some sensible defaults            
-      python = None
-      if "PYTHON" in os.environ:
-          python = os.environ.get("PYTHON")
-          python = tools.which(python)
-
-      if python is None:
-          python = self.deps_env_info["python_dev_config"].PYTHON
-
-      if not python:
-          python = self.options["python_dev_config"].python
-
-      self.run('{0} -c "from magnum import Vector2; print(Vector2(1.0, 2.0))"'.format(python), run_environment=True)
+        python = self.dependencies["cpython"].conf_info.get("user.cpython:python")
+        self.run(
+            f'"{python}" -c "from magnum import Vector2; print(Vector2(1.0, 2.0))"',
+            env="conanrun",
+        )
